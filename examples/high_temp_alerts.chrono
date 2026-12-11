@@ -1,0 +1,12 @@
+pipeline high_temp_alerts {
+    source sensor_events
+    description "Average and peak temperature per device in 10-second tumbling windows."
+    filter temp >= 0
+    group by device_id
+    window tumbling 10s
+    aggregate avg(temp) as avg_temp,
+              max(temp) as peak_temp,
+              count() as samples
+    emit where samples >= 3 and peak_temp >= 22
+    sink log
+}

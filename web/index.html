@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="ChronoStream — deterministic, event-time telemetry pipelines with a typed DSL, segmented log and runtime.">
+    <title>ChronoStream — Event-time telemetry engine</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="svg-sprite" aria-hidden="true">
+    <symbol id="icon-logo" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M9 10.5h4.5l-3 3H14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-grid" viewBox="0 0 24 24">
+        <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+    <symbol id="icon-code" viewBox="0 0 24 24">
+        <path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4l-3 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-replay" viewBox="0 0 24 24">
+        <path d="M4 10a8 8 0 1 1 2.3 6.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M4 4v6h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="m10 9.5 5 2.5-5 2.5z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24">
+        <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24">
+        <path d="M8 5.5v13l10-6.5z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24">
+        <rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/>
+        <rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24">
+        <path d="M20 14.3A8.5 8.5 0 0 1 9.7 4a8.5 8.5 0 1 0 10.3 10.3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24">
+        <path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24">
+        <path d="m5 12.5 4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24">
+        <path d="M12 4 3.5 19h17z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M12 9v4.5M12 16.2v.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-database" viewBox="0 0 24 24">
+        <ellipse cx="12" cy="5.5" rx="7.5" ry="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24">
+        <path d="M3 12h4l2.2-6 4 12 2.2-6H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-layers" viewBox="0 0 24 24">
+        <path d="m12 3 8.5 4.5L12 12 3.5 7.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="m4 12 8 4.2 8-4.2M4 16.5l8 4.2 8-4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-cpu" viewBox="0 0 24 24">
+        <rect x="7" y="7" width="10" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <rect x="10" y="10" width="4" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24">
+        <rect x="8.5" y="8.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    </symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <path d="M20 11a8 8 0 0 0-14.7-4M4 5v5h5M4 13a8 8 0 0 0 14.7 4M20 19v-5h-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24">
+        <path d="M7 3.5h7l4 4V20a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M14 3.5V8h4.5M9 12h6M9 15.5h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-zap" viewBox="0 0 24 24">
+        <path d="M13.5 3 5 13.5h6L10.5 21 19 10.5h-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24">
+        <path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.6-7 9-4.2-1.4-7-4.7-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+</svg>
+
+<div class="app">
+    <aside class="sidebar">
+        <a class="brand" href="#" data-go="overview" aria-label="ChronoStream home">
+            <span class="brand-mark"><svg class="icon"><use href="#icon-logo"></use></svg></span>
+            <span class="brand-text">ChronoStream<span>event-time engine</span></span>
+        </a>
+
+        <nav class="nav" aria-label="Primary">
+            <button class="nav-item is-active" data-view="overview">
+                <svg class="icon"><use href="#icon-grid"></use></svg>
+                <span>Overview</span><kbd>1</kbd>
+            </button>
+            <button class="nav-item" data-view="dsl">
+                <svg class="icon"><use href="#icon-code"></use></svg>
+                <span>DSL Studio</span><kbd>2</kbd>
+            </button>
+            <button class="nav-item" data-view="replay">
+                <svg class="icon"><use href="#icon-replay"></use></svg>
+                <span>Replay lab</span><kbd>3</kbd>
+            </button>
+        </nav>
+
+        <div class="sidebar-section">
+            <div class="sidebar-label">Active rules <span>3</span></div>
+            <div class="side-pipelines" id="sidePipelines"></div>
+        </div>
+
+        <div class="engine-card">
+            <div class="engine-title"><span class="dot dot-live"></span> Engine online</div>
+            <dl>
+                <div><dt>Uptime</dt><dd>18h 42m</dd></div>
+                <div><dt>Log segments</dt><dd>12 · 4.8 GB</dd></div>
+                <div><dt>Commit</dt><dd class="mono">v0.1.0</dd></div>
+            </dl>
+            <div class="meter" aria-hidden="true"><span style="width:64%"></span></div>
+            <p class="engine-foot">Heap 38% · off-heap index 214 MB</p>
+        </div>
+
+        <div class="sidebar-footer">
+            <span class="phase-pill">Phase 4 · runtime online</span>
+            <p>Java 21 · virtual threads · FileChannel log</p>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="topbar">
+            <div class="crumb">
+                <span>Workspace</span>
+                <svg class="icon crumb-arrow"><use href="#icon-arrow"></use></svg>
+                <strong>production</strong>
+            </div>
+            <div class="topbar-actions">
+                <button class="search-trigger" id="searchTrigger">
+                    <svg class="icon"><use href="#icon-search"></use></svg>
+                    <span>Search rules, devices…</span>
+                    <kbd>⌘K</kbd>
+                </button>
+                <span class="live-pill" id="livePill"><span class="pulse"></span> Live</span>
+                <button class="icon-btn" id="pauseBtn" title="Pause live updates" aria-label="Pause live updates">
+                    <svg class="icon"><use href="#icon-pause"></use></svg>
+                </button>
+                <button class="icon-btn" id="themeBtn" title="Toggle theme" aria-label="Toggle theme">
+                    <svg class="icon theme-icon-dark"><use href="#icon-moon"></use></svg>
+                    <svg class="icon theme-icon-light"><use href="#icon-sun"></use></svg>
+                </button>
+                <div class="avatar" title="ChronoStream operator">CS</div>
+            </div>
+        </header>
+
+        <div class="content">
+            <section class="view is-active" id="view-overview" data-view-panel="overview">
+                <section class="hero">
+                    <div class="hero-copy">
+                        <p class="eyebrow"><span class="eyebrow-dot"></span> Phase 4 · runtime emitting</p>
+                        <h1>Telemetry that<br><span class="gradient-text">replays identically.</span></h1>
+                        <p class="hero-lede">ChronoStream turns noisy sensor streams into deterministic,
+                            event-time pipelines. Write a rule, replay the exact input, get the byte-identical output.</p>
+                        <div class="hero-actions">
+                            <button class="btn btn-primary" data-go="dsl">
+                                <svg class="icon"><use href="#icon-code"></use></svg> Open DSL Studio
+                            </button>
+                            <button class="btn btn-ghost" data-go="replay">
+                                <svg class="icon"><use href="#icon-replay"></use></svg> Replay a window
+                            </button>
+                        </div>
+                        <div class="hero-meta">
+                            <span><strong>185</strong> tests green</span>
+                            <span class="hero-sep"></span>
+                            <span><strong>7</strong> modules</span>
+                            <span class="hero-sep"></span>
+                            <span><strong>0</strong> wall-clock reads</span>
+                        </div>
+                    </div>
+                    <div class="hero-art" aria-hidden="true">
+                        <div class="terminal-card">
+                            <div class="terminal-bar"><span></span><span></span><span></span><em>alerts.chrono</em></div>
+                            <pre><code><span class="tok-key">pipeline</span> <span class="tok-id">high_temp_alerts</span> {
+  <span class="tok-key">source</span> sensor_events
+  <span class="tok-key">group by</span> device_id
+  <span class="tok-key">window</span> tumbling <span class="tok-num">10s</span>
+  <span class="tok-key">aggregate</span> <span class="tok-fn">avg</span>(temperature) <span class="tok-key">as</span> avg_temp
+  <span class="tok-key">emit</span> <span class="tok-key">where</span> avg_temp &gt; <span class="tok-num">75</span>
+  <span class="tok-key">sink</span> log
+}</code></pre>
+                        </div>
+                        <div class="float-card float-card-a">
+                            <span class="float-label">throughput</span>
+                            <strong>24.8k<span>/s</span></strong>
+                            <span class="spark-bars" data-static-spark></span>
+                        </div>
+                        <div class="float-card float-card-b">
+                            <span class="float-icon"><svg class="icon"><use href="#icon-shield"></use></svg></span>
+                            <div><span class="float-label">replay determinism</span><strong class="ok">verified</strong></div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="kpi-grid">
+                    <article class="kpi-card">
+                        <div class="kpi-head"><span>Events ingest</span><span class="trend up">+12.4%</span></div>
+                        <div class="kpi-value" data-kpi="throughput">24,812<span> /s</span></div>
+                        <div class="spark-bars" data-spark="throughput"></div>
+                    </article>
+                    <article class="kpi-card">
+                        <div class="kpi-head"><span>p95 pipeline latency</span><span class="trend">stable</span></div>
+                        <div class="kpi-value" data-kpi="latency">12<span> ms</span></div>
+                        <div class="spark-bars" data-spark="latency"></div>
+                    </article>
+                    <article class="kpi-card">
+                        <div class="kpi-head"><span>Active devices</span><span class="trend up">+3</span></div>
+                        <div class="kpi-value" data-kpi="devices">128</div>
+                        <div class="spark-bars" data-spark="devices"></div>
+                    </article>
+                    <article class="kpi-card">
+                        <div class="kpi-head"><span>Open alerts</span><span class="trend warn">needs review</span></div>
+                        <div class="kpi-value" data-kpi="alerts">7<span> rules</span></div>
+                        <div class="spark-bars" data-spark="alerts"></div>
+                    </article>
+                </section>
+
+                <section class="dashboard-grid">
+                    <article class="panel panel-chart">
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Ingest</p>
+                                <h2>Throughput</h2>
+                            </div>
+                            <div class="segmented" id="rangeControl" aria-label="Chart range">
+                                <button class="is-active" data-range="60">1m</button>
+                                <button data-range="300">5m</button>
+                                <button data-range="900">15m</button>
+                            </div>
+                        </header>
+                        <div class="chart-wrap">
+                            <canvas id="throughputChart"></canvas>
+                            <div class="chart-tooltip" id="chartTooltip" hidden></div>
+                        </div>
+                        <footer class="chart-legend">
+                            <span class="legend-dot"></span><span>events / second</span>
+                            <span class="muted">·</span>
+                            <span class="legend-threshold"></span><span>alert threshold 26k</span>
+                        </footer>
+                    </article>
+
+                    <article class="panel panel-pipelines">
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Runtime</p>
+                                <h2>Pipelines</h2>
+                            </div>
+                            <button class="icon-btn" id="newPipelineBtn" title="New pipeline" aria-label="New pipeline">
+                                <svg class="icon"><use href="#icon-plus"></use></svg>
+                            </button>
+                        </header>
+                        <div class="pipeline-list" id="pipelineList"></div>
+                        <button class="panel-link" data-go="dsl">Open DSL Studio <svg class="icon"><use href="#icon-arrow"></use></svg></button>
+                    </article>
+
+                    <article class="panel panel-events">
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Live tail</p>
+                                <h2>Sensor events</h2>
+                            </div>
+                            <div class="event-tools">
+                                <select id="deviceFilter" aria-label="Filter device">
+                                    <option value="all">All devices</option>
+                                </select>
+                                <span class="live-pill small"><span class="pulse"></span>streaming</span>
+                            </div>
+                        </header>
+                        <div class="table-wrap">
+                            <table class="event-table">
+                                <thead>
+                                <tr>
+                                    <th>Event time</th>
+                                    <th>Device</th>
+                                    <th>Temp</th>
+                                    <th>Vibration</th>
+                                    <th>Rule</th>
+                                    <th>Status</th>
+                                </tr>
+                                </thead>
+                                <tbody id="eventBody"></tbody>
+                            </table>
+                        </div>
+                    </article>
+
+                    <article class="panel panel-devices">
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Fleet</p>
+                                <h2>Device health</h2>
+                            </div>
+                            <span class="badge">128 online</span>
+                        </header>
+                        <div class="device-list" id="deviceList"></div>
+                        <div class="alert-strip">
+                            <span class="alert-icon"><svg class="icon"><use href="#icon-alert"></use></svg></span>
+                            <div>
+                                <strong>2 rules need attention</strong>
+                                <span>sensor-04 is 18s behind event time</span>
+                            </div>
+                            <button class="mini-btn" data-go="replay">Inspect</button>
+                        </div>
+                    </article>
+                </section>
+            </section>
+
+            <section class="view" id="view-dsl" data-view-panel="dsl">
+                <header class="view-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-dot"></span> Rule authoring</p>
+                        <h1>DSL Studio</h1>
+                        <p class="view-lede">Compose event-time pipelines with a typed, deterministic language.
+                            Validate structure, inspect the plan, and ship a reproducible rule.</p>
+                    </div>
+                    <div class="view-actions">
+                        <button class="btn btn-ghost" id="formatBtn"><svg class="icon"><use href="#icon-refresh"></use></svg> Format</button>
+                        <button class="btn btn-primary" id="compileBtn"><svg class="icon"><use href="#icon-zap"></use></svg> Compile rule</button>
+                    </div>
+                </header>
+
+                <div class="studio-grid">
+                    <article class="panel editor-panel">
+                        <header class="panel-head editor-head">
+                            <div class="file-tab"><span class="file-dot"></span> alerts.chrono <span class="dirty-dot" id="dirtyDot" hidden></span></div>
+                            <div class="editor-actions">
+                                <button class="icon-btn" id="copyBtn" title="Copy rule" aria-label="Copy rule">
+                                    <svg class="icon"><use href="#icon-copy"></use></svg>
+                                </button>
+                                <span class="shortcut">Ctrl + Enter</span>
+                            </div>
+                        </header>
+                        <div class="editor-shell" id="editorShell">
+                            <div class="editor-gutter" id="editorGutter" aria-hidden="true">1</div>
+                            <div class="editor-code">
+                                <pre class="editor-highlight" id="editorHighlight" aria-hidden="true"></pre>
+                                <textarea class="editor-input" id="editorInput" spellcheck="false" autocomplete="off"
+                                          autocapitalize="off" aria-label="ChronoStream DSL editor"></textarea>
+                            </div>
+                        </div>
+                        <footer class="editor-status">
+                            <span id="editorPosition">Ln 1, Col 1</span>
+                            <span>UTF-8 · 4 spaces</span>
+                            <span class="status-ok" id="editorStatus">Ready</span>
+                        </footer>
+                    </article>
+
+                    <aside class="studio-side">
+                        <article class="panel">
+                            <header class="panel-head">
+                                <div>
+                                    <p class="panel-eyebrow">Preview compiler</p>
+                                    <h2>Diagnostics</h2>
+                                </div>
+                                <span class="compile-badge" id="compileBadge">Not compiled</span>
+                            </header>
+                            <div class="diag-list" id="diagList">
+                                <div class="diag-empty">
+                                    <span class="diag-icon"><svg class="icon"><use href="#icon-code"></use></svg></span>
+                                    <p>Compile the rule to inspect diagnostics and the pipeline plan.</p>
+                                </div>
+                            </div>
+                            <p class="preview-note">Browser preview. The Java DSL module is the source of truth.</p>
+                        </article>
+
+                        <article class="panel">
+                            <header class="panel-head">
+                                <div>
+                                    <p class="panel-eyebrow">Plan</p>
+                                    <h2>Pipeline outline</h2>
+                                </div>
+                            </header>
+                            <div class="plan" id="planOut">
+                                <p class="plan-empty">No compiled plan yet.</p>
+                            </div>
+                        </article>
+
+                        <article class="panel">
+                            <header class="panel-head">
+                                <div>
+                                    <p class="panel-eyebrow">Templates</p>
+                                    <h2>Start from a recipe</h2>
+                                </div>
+                            </header>
+                            <div class="template-list" id="templateList"></div>
+                        </article>
+                    </aside>
+                </div>
+            </section>
+
+            <section class="view" id="view-replay" data-view-panel="replay">
+                <header class="view-head">
+                    <div>
+                        <p class="eyebrow"><span class="eyebrow-dot"></span> Determinism</p>
+                        <h1>Replay lab</h1>
+                        <p class="view-lede">Scrub event time, replay the exact ledger, and inspect every emitted record.
+                            Same input, same rule, same bytes.</p>
+                    </div>
+                    <div class="view-actions">
+                        <button class="btn btn-ghost" id="replayReset"><svg class="icon"><use href="#icon-refresh"></use></svg> Reset</button>
+                        <button class="btn btn-primary" id="replayPlay"><svg class="icon"><use href="#icon-play"></use></svg> Play replay</button>
+                    </div>
+                </header>
+
+                <div class="replay-grid">
+                    <article class="panel replay-main">
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Ledger</p>
+                                <h2>Event-time playback</h2>
+                            </div>
+                            <div class="replay-controls">
+                                <select id="replaySpeed" aria-label="Replay speed">
+                                    <option value="1">1×</option>
+                                    <option value="2">2×</option>
+                                    <option value="4">4×</option>
+                                </select>
+                                <span class="mono" id="replayClock">10:00:00.000</span>
+                            </div>
+                        </header>
+                        <div class="timeline" id="timeline" aria-hidden="true">
+                            <div class="timeline-track"></div>
+                            <div class="timeline-progress" id="timelineProgress"></div>
+                            <div class="timeline-markers" id="timelineMarkers"></div>
+                            <div class="timeline-cursor" id="timelineCursor"></div>
+                        </div>
+                        <input type="range" id="replayRange" min="0" max="29" value="0" class="replay-range" aria-label="Replay position">
+                        <div class="replay-stats" id="replayStats"></div>
+                        <div class="table-wrap replay-table-wrap">
+                            <table class="event-table">
+                                <thead>
+                                <tr>
+                                    <th>Offset</th>
+                                    <th>Event time</th>
+                                    <th>Device</th>
+                                    <th>Temp</th>
+                                    <th>Rule</th>
+                                    <th>Result</th>
+                                </tr>
+                                </thead>
+                                <tbody id="replayBody"></tbody>
+                            </table>
+                        </div>
+                    </article>
+
+                    <aside class="replay-side">
+                        <article class="panel ledger-card">
+                            <header class="panel-head">
+                                <div>
+                                    <p class="panel-eyebrow">Rule version</p>
+                                    <h2>Content hash</h2>
+                                </div>
+                                <span class="badge ok-badge">verified</span>
+                            </header>
+                            <code class="hash">sha256:7f2a9c41e8b0d3f6</code>
+                            <dl class="ledger-facts">
+                                <div><dt>Source</dt><dd>sensor_events</dd></div>
+                                <div><dt>Window</dt><dd>10s tumbling</dd></div>
+                                <div><dt>Replayed</dt><dd id="ledgerReplayed">0 events</dd></div>
+                                <div><dt>Determinism</dt><dd class="ok">byte-identical</dd></div>
+                            </dl>
+                        </article>
+                        <article class="panel">
+                            <header class="panel-head">
+                                <div>
+                                    <p class="panel-eyebrow">Replay output</p>
+                                    <h2>Emitted records</h2>
+                                </div>
+                            </header>
+                            <div class="output-list" id="replayOutput">
+                                <p class="plan-empty">Advance the replay to emit records.</p>
+                            </div>
+                        </article>
+                    </aside>
+                </div>
+            </section>
+
+            <footer class="footer">
+                <span>ChronoStream · deterministic event-time telemetry</span>
+                <span>Java 21 · Maven · ANTLR4 · virtual threads · FileChannel log</span>
+            </footer>
+        </div>
+    </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
