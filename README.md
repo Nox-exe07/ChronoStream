@@ -1,5 +1,7 @@
 # ChronoStream
 
+[![CI](https://github.com/Nox-exe07/ChronoStream/actions/workflows/ci.yml/badge.svg)](https://github.com/Nox-exe07/ChronoStream/actions/workflows/ci.yml)
+
 **Git for stream-processing logic: a deterministic, event-time telemetry engine.**
 
 ChronoStream is a pure-Java 21 project that takes sensor events from a simulated fleet, validates and appends them to a crash-recoverable segmented log, compiles a small pipeline DSL, and executes that DSL with deterministic event-time windows and aggregations.
@@ -234,7 +236,13 @@ Coverage by module:
 | `cli` | 6 |
 | **Total** | **185** |
 
-GitHub Actions runs `./mvnw -B -ntp clean verify` on pushes and pull requests.
+GitHub Actions runs `./mvnw -B -ntp clean verify` on pushes and pull requests. Each run publishes:
+
+- a test-count summary on the workflow run page;
+- all Surefire reports as the `surefire-reports` artifact;
+- the runnable jar as the `chronostream-cli` artifact.
+
+See the [CI workflow run history](https://github.com/Nox-exe07/ChronoStream/actions/workflows/ci.yml).
 
 ## Repository layout
 

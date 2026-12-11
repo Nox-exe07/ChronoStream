@@ -21,3 +21,45 @@ jobs:
         run: |
           chmod +x mvnw
           ./mvnw -B -ntp clean verify
+      - name: Summarize tests
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import xml.etree.ElementTree as ET
+
+          total = failures = errors = skipped = 0
+          for path in sorted(glob.glob("*/target/surefire-reports/TEST-*.xml")):
+              root = ET.parse(path).getroot()
+              total += int(root.attrib.get("tests", 0))
+              failures += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+
+          lines = [
+              "### Test results",
+              "",
+              "| Tests | Failures | Errors | Skipped |",
+              "| ---: | ---: | ---: | ---: |",
+              f"| {total} | {failures} | {errors} | {skipped} |",
+              "",
+          ]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines))
+          PY
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: "*/target/surefire-reports/**"
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload CLI jar
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chronostream-cli
+          path: cli/target/chronostream-cli.jar
+          retention-days: 14
