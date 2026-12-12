@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/Nox-exe07/ChronoStream/actions/workflows/ci.yml/badge.svg)](https://github.com/Nox-exe07/ChronoStream/actions/workflows/ci.yml)
 
+**Live demo:** https://nox-exe07.github.io/ChronoStream/
+
 **Git for stream-processing logic: a deterministic, event-time telemetry engine.**
 
 ChronoStream is a pure-Java 21 project that takes sensor events from a simulated fleet, validates and appends them to a crash-recoverable segmented log, compiles a small pipeline DSL, and executes that DSL with deterministic event-time windows and aggregations.
@@ -15,10 +17,12 @@ The project is intentionally self-contained: no database, message broker, cloud 
 - **Typed pipeline DSL.** ANTLR grammar, typed AST, semantic analysis, source locations, and stable diagnostic codes.
 - **TCP and UDP ingest.** Length-prefixed TCP frames, one-event-per-datagram UDP, bounded-queue backpressure, and virtual-thread handlers.
 - **Bounded window runtime.** Tumbling and sliding windows, grouping, lateness handling, emit conditions, and deterministic JSONL sinks.
-- **Runnable CLI.** Compile, simulate, replay, serve, and run an end-to-end demo from one executable jar.
-- **Self-contained web playground.** A static, responsive frontend with interactive DSL editing, diagnostics, and event-time traces.
+- **Retention and operations.** Age/size-based segment pruning plus optional health, metrics, and stats endpoints.
+- **Live engine UI.** A local `serve --program` mode streams real input events and engine results to the bundled web app over server-sent events.
+- **Runnable CLI.** Compile, simulate, replay, serve, prune, and run an end-to-end demo from one executable jar.
+- **Self-contained web playground.** A static, responsive frontend with interactive DSL editing, diagnostics, and event-time traces. It automatically connects to a local live engine and falls back to the simulated demo on GitHub Pages.
 
-**Status:** all phases complete. **185 tests** across seven Maven modules. Tested with Java 21 and Java 25 (`--release 21`).
+**Status:** all phases complete. **198 tests** across seven Maven modules. Tested with Java 21 and Java 25 (`--release 21`).
 
 ## Quick start
 
@@ -69,6 +73,7 @@ chronostream compile <program.chrono>
 chronostream simulate --log DIR [options]
 chronostream replay --program FILE --log DIR [options]
 chronostream demo [--out DIR] [--seed N]
+chronostream prune --log DIR [options]
 chronostream serve --log DIR [options]
 chronostream help
 chronostream version
@@ -117,6 +122,40 @@ java -jar cli/target/chronostream-cli.jar serve --log data/log --bind 127.0.0.1 
 ```
 
 The server validates wire frames and appends accepted events to the log. TCP clients receive flow-control backpressure; UDP datagrams are dropped and counted when the queue is full. Stop the server with `Ctrl+C`.
+
+Add retention, metrics, and the live web UI:
+
+```bash
+java -jar cli/target/chronostream-cli.jar serve \
+  --log data/log \
+  --program examples/high_temp_alerts.chrono \
+  --http-port 8080 \
+  --simulate \
+  --retention-age-ms 86400000 \
+  --ops-port 8081
+```
+
+Then open `http://127.0.0.1:8080/`. The page detects the local engine, streams raw input events, and shows emitted pipeline results. `--simulate` starts an optional in-process synthetic fleet; without it, the engine processes events arriving over TCP/UDP. Add `--out DIR` to persist live results as NDJSON.
+
+Live server endpoints:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `/` | Bundled web app |
+| `/api/events` | Server-sent events named `input` and `result` |
+| `/api/stats` | Live counters and subscriber count |
+| `/healthz`, `/readyz` | Liveness and readiness |
+| `/metrics` | Prometheus text metrics |
+
+`serve` also accepts `--retention-age-ms`, `--retention-max-bytes`, and `--retention-interval-ms`; sealed segments are pruned at startup and periodically. `--ops-port` exposes ingest `/healthz`, `/readyz`, `/stats`, and `/metrics` on a separate loopback port.
+
+### Prune the log
+
+```bash
+java -jar cli/target/chronostream-cli.jar prune --log data/log --retention-age-ms 86400000
+```
+
+`prune` removes sealed segments older than the newest event time, or the oldest segments above a byte budget. The active segment is never removed; offsets remain stable and surviving segments are reindexed.
 
 ## DSL
 
@@ -189,6 +228,12 @@ ReplayRunner ---> RuntimeEngine ---> ResultSink
                                       |-- NDJSON file
                                       |-- stdout
                                       `-- collecting sink
+
+serve --program:
+IngestServer/synthetic feed ---> SegmentedLog + RuntimeEngine
+                                         |
+                                         +---> LiveHub ---> SSE ---> web UI
+                                         `---> optional NDJSON files
 ```
 
 The log stores records in segment files named by their starting global byte offset. Each record is:
@@ -213,9 +258,9 @@ Given the same log, program, lateness, and sinks, replay produces the same bytes
 
 ## Web playground
 
-Open `web/index.html` directly in a browser. The frontend is self-contained, works from `file://`, and has no CDN or external asset dependencies. It includes a DSL editor, diagnostics panel, pipeline visualization, and an event-time trace.
+Open `web/index.html` directly in a browser. The frontend is self-contained, works from `file://`, and has no CDN or external asset dependencies. It includes a DSL editor, diagnostics panel, pipeline visualization, event-time traces, and an optional live-results panel.
 
-The web app is a playground, not a backend proxy. The Java runtime is what executes compiled programs over persisted logs.
+The app probes `api/stats` on startup. When it is served by `serve --program`, it connects to `api/events` and renders real engine input and output; otherwise it stays in the deterministic simulated demo used on GitHub Pages. The web app never executes the DSL itself: the Java runtime is what runs compiled programs over persisted logs.
 
 ## Testing
 
@@ -228,13 +273,13 @@ Coverage by module:
 | Module | Tests |
 | --- | ---: |
 | `core` | 25 |
-| `log` | 29 |
+| `log` | 35 |
 | `ingest` | 21 |
 | `simulator` | 10 |
 | `dsl` | 44 |
 | `runtime` | 50 |
-| `cli` | 6 |
-| **Total** | **185** |
+| `cli` | 13 |
+| **Total** | **198** |
 
 GitHub Actions runs `./mvnw -B -ntp clean verify` on pushes and pull requests. Each run publishes:
 
@@ -264,7 +309,7 @@ chronostream/
 
 - Single-node only: there is no distributed coordination or replication.
 - Segmented-log public operations are synchronized. This favors correctness and simple recovery over maximum write concurrency.
-- No retention or compaction policy yet; logs grow until removed externally.
+- Retention deletes whole sealed segments by age or size; there is no record-level compaction yet.
 - Sparse-index rebuild scans the affected segments; recovery time grows with segment size.
 - Ingest has no authentication or TLS. Bind to loopback or place it behind a trusted proxy.
 - UDP is best-effort by design. TCP provides backpressure; UDP drops and counts events when the queue is full.

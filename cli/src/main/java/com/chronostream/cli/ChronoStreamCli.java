@@ -10,9 +10,12 @@ import com.chronostream.dsl.DslCompiler;
 import com.chronostream.dsl.Pipeline;
 import com.chronostream.dsl.SinkSpec;
 import com.chronostream.dsl.WindowSpec;
+import com.chronostream.ingest.EventSink;
 import com.chronostream.ingest.IngestConfig;
 import com.chronostream.ingest.IngestServer;
 import com.chronostream.ingest.IngestStats;
+import com.chronostream.log.LogRetention;
+import com.chronostream.log.PruneResult;
 import com.chronostream.log.SegmentedLog;
 import com.chronostream.runtime.PipelineStats;
 import com.chronostream.runtime.ReplayRunner;
@@ -25,6 +28,7 @@ import com.chronostream.simulator.DeviceSimulator;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -37,6 +41,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -119,6 +125,7 @@ public final class ChronoStreamCli {
             case "simulate" -> simulateCommand(args);
             case "replay" -> replayCommand(args);
             case "demo" -> demoCommand(args);
+            case "prune" -> pruneCommand(args);
             case "serve" -> serveCommand(args);
             default -> throw usage("unknown command '" + command + "'");
         };
@@ -224,10 +231,41 @@ public final class ChronoStreamCli {
         return 0;
     }
 
+    private int pruneCommand(String[] args) throws IOException {
+        Map<String, String> options = parseOptions(args, 1, Set.of(
+                "--log", "--retention-age-ms", "--retention-max-bytes"));
+        Path logDirectory = requiredPath(options, "--log");
+        long ageMillis = longOption(options, "--retention-age-ms", 0L, 0L, Long.MAX_VALUE);
+        long maxBytes = longOption(options, "--retention-max-bytes", 0L, 0L, Long.MAX_VALUE);
+        if (ageMillis == 0L && maxBytes == 0L) {
+            throw usage("prune requires --retention-age-ms or --retention-max-bytes");
+        }
+
+        LogRetention retention = new LogRetention(Duration.ofMillis(ageMillis), maxBytes);
+        try (SegmentedLog log = SegmentedLog.open(logDirectory)) {
+            PruneResult result = log.prune(retention);
+            out.printf("Removed segments=%d records=%d bytes=%d%n",
+                    result.removedSegments(), result.removedRecords(), result.removedBytes());
+            out.printf("Offsets: [%d, %d)%n", result.startOffset(), result.endOffset());
+            out.printf("Records remaining: %d%n", log.recordCount());
+        }
+        return 0;
+    }
+
     private int serveCommand(String[] args) throws IOException {
         Map<String, String> options = parseOptions(args, 1, Set.of(
-                "--log", "--bind", "--tcp-port", "--udp-port", "--max-frame", "--queue"));
+                "--log", "--bind", "--tcp-port", "--udp-port", "--max-frame", "--queue",
+                "--retention-age-ms", "--retention-max-bytes", "--retention-interval-ms",
+                "--ops-port", "--ops-bind", "--program", "--out", "--http-port", "--http-bind",
+                "--lateness-ms", "--simulate", "--simulate-devices", "--simulate-interval-ms"),
+                Set.of("--simulate"));
         Path logDirectory = requiredPath(options, "--log");
+        long retentionAgeMillis = longOption(options, "--retention-age-ms", 0L, 0L, Long.MAX_VALUE);
+        long retentionMaxBytes = longOption(options, "--retention-max-bytes", 0L, 0L, Long.MAX_VALUE);
+        long retentionIntervalMillis = longOption(
+                options, "--retention-interval-ms", 60_000L, 1_000L, 86_400_000L);
+        LogRetention retention = new LogRetention(
+                Duration.ofMillis(retentionAgeMillis), retentionMaxBytes);
         IngestConfig defaults = IngestConfig.defaults();
         IngestConfig config = new IngestConfig(
                 options.getOrDefault("--bind", defaults.bindHost()),
@@ -238,37 +276,230 @@ public final class ChronoStreamCli {
                 intOption(options, "--queue", defaults.queueCapacity(), 1, 10_000_000),
                 defaults.shutdownTimeout());
 
-        try (SegmentedLog log = SegmentedLog.open(logDirectory)) {
-            try (IngestServer server = new IngestServer(log, config)) {
-                CountDownLatch stopped = new CountDownLatch(1);
-                Thread hook = new Thread(() -> {
-                    server.close();
-                    stopped.countDown();
-                }, "chronostream-shutdown");
-                Runtime.getRuntime().addShutdownHook(hook);
+        if (options.containsKey("--program")) {
+            return serveLive(logDirectory, options, config, retention, retentionIntervalMillis);
+        }
+        if (options.containsKey("--out") || options.containsKey("--http-port")
+                || options.containsKey("--http-bind") || options.containsKey("--lateness-ms")
+                || options.containsKey("--simulate") || options.containsKey("--simulate-devices")
+                || options.containsKey("--simulate-interval-ms")) {
+            throw usage("live options require --program");
+        }
 
-                out.printf("Ingest listening on tcp://%s:%d and udp://%s:%d%n",
-                        config.bindHost(), server.tcpPort(), config.bindHost(), server.udpPort());
-                out.println("Press Ctrl+C to stop.");
-                try {
-                    while (stopped.getCount() > 0 && server.stats().running()) {
-                        stopped.await(1, TimeUnit.SECONDS);
+        try (SegmentedLog log = SegmentedLog.open(logDirectory);
+                IngestServer server = new IngestServer(log, config);
+                OpsHttpServer ops = options.containsKey("--ops-port")
+                        ? new OpsHttpServer(
+                                options.getOrDefault("--ops-bind", "127.0.0.1"),
+                                intOption(options, "--ops-port", 0, 0, 65_535),
+                                server::stats)
+                        : null) {
+            if (retention.enabled()) {
+                PruneResult startupPrune = log.prune(retention);
+                if (startupPrune.changed()) {
+                    out.printf("Retention removed %d segment(s) at startup%n",
+                            startupPrune.removedSegments());
+                }
+            }
+
+            if (ops != null) {
+                ops.start();
+            }
+
+            CountDownLatch stopped = new CountDownLatch(1);
+            Thread hook = new Thread(() -> {
+                server.close();
+                stopped.countDown();
+            }, "chronostream-shutdown");
+            Runtime.getRuntime().addShutdownHook(hook);
+
+            out.printf("Ingest listening on tcp://%s:%d and udp://%s:%d%n",
+                    config.bindHost(), server.tcpPort(), config.bindHost(), server.udpPort());
+            if (retention.enabled()) {
+                out.printf("Retention: age=%dms maxBytes=%d interval=%dms%n",
+                        retention.maxAgeMillis(), retention.maxBytes(), retentionIntervalMillis);
+            }
+            if (ops != null) {
+                out.printf("Ops: %s/healthz  %s/metrics  %s/stats%n",
+                        ops.url(), ops.url(), ops.url());
+            }
+            out.println("Press Ctrl+C to stop.");
+            long retentionIntervalNanos = TimeUnit.MILLISECONDS.toNanos(retentionIntervalMillis);
+            long nextPruneNanos = System.nanoTime() + retentionIntervalNanos;
+            try {
+                while (stopped.getCount() > 0 && server.stats().running()) {
+                    stopped.await(1, TimeUnit.SECONDS);
+                    if (retention.enabled() && System.nanoTime() >= nextPruneNanos) {
+                        PruneResult result = log.prune(retention);
+                        if (result.changed()) {
+                            out.printf("Retention removed segments=%d records=%d bytes=%d%n",
+                                    result.removedSegments(), result.removedRecords(),
+                                    result.removedBytes());
+                        }
+                        nextPruneNanos = System.nanoTime() + retentionIntervalNanos;
                     }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } finally {
-                    server.close();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                server.close();
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook);
+                } catch (IllegalStateException ignored) {
+                    // The JVM is already shutting down.
+                }
+            }
+
+            IngestStats stats = server.stats();
+            out.printf("Frames=%d decoded=%d appended=%d dropped=%d invalid=%d ioErrors=%d%n",
+                    stats.framesReceived(), stats.eventsDecoded(), stats.eventsAppended(),
+                    stats.eventsDropped(), stats.invalidFrames(), stats.ioErrors());
+            if (stats.failureMessage() != null) {
+                err.println("ingest failure: " + stats.failureMessage());
+                return 1;
+            }
+            return 0;
+        }
+    }
+
+    private int serveLive(
+            Path logDirectory,
+            Map<String, String> options,
+            IngestConfig config,
+            LogRetention retention,
+            long retentionIntervalMillis) throws IOException {
+        Path programPath = requiredPath(options, "--program");
+        ChronoProgram program = loadProgram(programPath);
+        Path outputDirectory = pathOption(options, "--out", null);
+        int httpPort = intOption(options, "--http-port", 8080, 0, 65_535);
+        String httpBind = options.getOrDefault("--http-bind", "127.0.0.1");
+        long lateness = longOption(
+                options, "--lateness-ms", DEFAULT_FAULT_LATENESS_MILLIS, 0, 86_400_000);
+        boolean simulate = options.containsKey("--simulate");
+        int simulateDevices = intOption(
+                options, "--simulate-devices", DEFAULT_DEVICES, 1, 1_000);
+        long simulateInterval = longOption(
+                options, "--simulate-interval-ms", DEFAULT_INTERVAL_MILLIS, 10, 3_600_000);
+        RuntimeConfig runtimeConfig = new RuntimeConfig(lateness, 10_000, 100_000);
+
+        LiveHub hub = new LiveHub();
+        AtomicBoolean feedRunning = new AtomicBoolean(true);
+        AtomicReference<IOException> feedFailure = new AtomicReference<>();
+        try (SegmentedLog log = SegmentedLog.open(logDirectory)) {
+            if (retention.enabled()) {
+                PruneResult startupPrune = log.prune(retention);
+                if (startupPrune.changed()) {
+                    out.printf("Retention removed %d segment(s) at startup%n",
+                            startupPrune.removedSegments());
+                }
+            }
+
+            try (LiveSession session = new LiveSession(
+                         log, program, runtimeConfig, outputDirectory, hub);
+                    IngestServer server = new IngestServer(session.sink(), config)) {
+                LiveHttpServer http = null;
+                OpsHttpServer ops = null;
+                Thread feed = null;
+                Thread hook = null;
+                try {
+                    http = new LiveHttpServer(httpBind, httpPort, hub);
+                    ops = options.containsKey("--ops-port")
+                            ? new OpsHttpServer(
+                                    options.getOrDefault("--ops-bind", "127.0.0.1"),
+                                    intOption(options, "--ops-port", 0, 0, 65_535),
+                                    server::stats)
+                            : null;
+                    http.start();
+                    if (ops != null) {
+                        ops.start();
+                    }
+
+                    CountDownLatch stopped = new CountDownLatch(1);
+                    hook = new Thread(() -> {
+                        server.close();
+                        stopped.countDown();
+                    }, "chronostream-live-shutdown");
+                    Runtime.getRuntime().addShutdownHook(hook);
+
+                    out.printf("Ingest listening on tcp://%s:%d and udp://%s:%d%n",
+                            config.bindHost(), server.tcpPort(), config.bindHost(), server.udpPort());
+                    out.printf("Live engine: %s/  SSE: %s/api/events%n", http.url(), http.url());
+                    out.printf("Program: %s%n", programPath.toAbsolutePath().normalize());
+                    out.printf("Output: %s%n",
+                            outputDirectory == null ? "SSE only" : outputDirectory.toAbsolutePath());
+                    if (retention.enabled()) {
+                        out.printf("Retention: age=%dms maxBytes=%d interval=%dms%n",
+                                retention.maxAgeMillis(), retention.maxBytes(),
+                                retentionIntervalMillis);
+                    }
+                    if (ops != null) {
+                        out.printf("Ops: %s/healthz  %s/metrics  %s/stats%n",
+                                ops.url(), ops.url(), ops.url());
+                    }
+                    if (simulate) {
+                        feed = startLiveFeed(session.sink(), feedRunning, feedFailure,
+                                server, simulateDevices, simulateInterval);
+                        out.printf("Synthetic feed: %d device(s) every %dms%n",
+                                simulateDevices, simulateInterval);
+                    }
+                    out.println("Press Ctrl+C to stop.");
+
+                    long retentionIntervalNanos =
+                            TimeUnit.MILLISECONDS.toNanos(retentionIntervalMillis);
+                    long nextPruneNanos = System.nanoTime() + retentionIntervalNanos;
                     try {
-                        Runtime.getRuntime().removeShutdownHook(hook);
-                    } catch (IllegalStateException ignored) {
-                        // The JVM is already shutting down.
+                        while (stopped.getCount() > 0 && server.stats().running()) {
+                            stopped.await(1, TimeUnit.SECONDS);
+                            if (retention.enabled() && System.nanoTime() >= nextPruneNanos) {
+                                PruneResult result = log.prune(retention);
+                                if (result.changed()) {
+                                    out.printf(
+                                            "Retention removed segments=%d records=%d bytes=%d%n",
+                                            result.removedSegments(), result.removedRecords(),
+                                            result.removedBytes());
+                                }
+                                nextPruneNanos = System.nanoTime() + retentionIntervalNanos;
+                            }
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                } finally {
+                    feedRunning.set(false);
+                    if (feed != null) {
+                        feed.interrupt();
+                        try {
+                            feed.join(2_000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    server.close();
+                    if (http != null) {
+                        http.close();
+                    }
+                    if (ops != null) {
+                        ops.close();
+                    }
+                    if (hook != null) {
+                        try {
+                            Runtime.getRuntime().removeShutdownHook(hook);
+                        } catch (IllegalStateException ignored) {
+                            // The JVM is already shutting down.
+                        }
                     }
                 }
 
+                IOException liveFailure = feedFailure.get();
+                if (liveFailure != null) {
+                    err.println("live feed failure: " + liveFailure.getMessage());
+                    return 1;
+                }
                 IngestStats stats = server.stats();
                 out.printf("Frames=%d decoded=%d appended=%d dropped=%d invalid=%d ioErrors=%d%n",
                         stats.framesReceived(), stats.eventsDecoded(), stats.eventsAppended(),
                         stats.eventsDropped(), stats.invalidFrames(), stats.ioErrors());
+                out.printf("Live results emitted: %d%n", hub.resultsEmitted());
                 if (stats.failureMessage() != null) {
                     err.println("ingest failure: " + stats.failureMessage());
                     return 1;
@@ -276,6 +507,50 @@ public final class ChronoStreamCli {
                 return 0;
             }
         }
+    }
+
+    private Thread startLiveFeed(
+            EventSink sink,
+            AtomicBoolean running,
+            AtomicReference<IOException> failure,
+            IngestServer server,
+            int devices,
+            long intervalMillis) {
+        List<ManualClock> clocks = new ArrayList<>(devices);
+        List<DeviceSimulator> simulators = new ArrayList<>(devices);
+        for (int i = 0; i < devices; i++) {
+            ManualClock clock = new ManualClock(DEMO_START_MILLIS + i * 100L);
+            clocks.add(clock);
+            DeviceProfile profile = DeviceProfile.of(String.format(Locale.ROOT, "sensor-%02d", i + 1))
+                    .withBaselines(20.0 + i * 1.25, 1.0 + i * 0.05)
+                    .withNoise(0.6, 0.02 + i * 0.004, 0.12)
+                    .withFaults(0.02, 0.01, 0.05, DEFAULT_FAULT_LATENESS_MILLIS);
+            simulators.add(new DeviceSimulator(profile, clock, 42L + i * 31L));
+        }
+        Thread thread = Thread.ofVirtual().name("chronostream-live-feed").unstarted(() -> {
+            while (running.get()) {
+                try {
+                    for (DeviceSimulator simulator : simulators) {
+                        for (SensorEvent event : simulator.nextEvents()) {
+                            sink.append(event);
+                        }
+                    }
+                    for (ManualClock clock : clocks) {
+                        clock.advanceMillis(intervalMillis);
+                    }
+                    Thread.sleep(intervalMillis);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (IOException e) {
+                    failure.compareAndSet(null, e);
+                    server.close();
+                    return;
+                }
+            }
+        });
+        thread.start();
+        return thread;
     }
 
     private Generation generate(
@@ -406,27 +681,35 @@ public final class ChronoStreamCli {
     }
 
     private static Map<String, String> parseOptions(String[] args, int start, Set<String> allowed) {
+        return parseOptions(args, start, allowed, Set.of());
+    }
+
+    private static Map<String, String> parseOptions(
+            String[] args, int start, Set<String> allowed, Set<String> flags) {
         Map<String, String> options = new LinkedHashMap<>();
         for (int i = start; i < args.length; i++) {
             String token = args[i];
             if (!token.startsWith("--")) {
                 throw usage("unexpected argument '" + token + "'");
             }
-            String key;
-            String value;
             int equals = token.indexOf('=');
-            if (equals >= 0) {
-                key = token.substring(0, equals);
+            String key = equals >= 0 ? token.substring(0, equals) : token;
+            if (!allowed.contains(key)) {
+                throw usage("unknown option " + key);
+            }
+            String value;
+            if (flags.contains(key)) {
+                if (equals >= 0) {
+                    throw usage(key + " does not take a value");
+                }
+                value = "true";
+            } else if (equals >= 0) {
                 value = token.substring(equals + 1);
             } else {
-                key = token;
                 if (i + 1 >= args.length) {
                     throw usage("missing value for " + key);
                 }
                 value = args[++i];
-            }
-            if (!allowed.contains(key)) {
-                throw usage("unknown option " + key);
             }
             if (value.isEmpty()) {
                 throw usage("empty value for " + key);
@@ -519,12 +802,28 @@ public final class ChronoStreamCli {
         stream.println("      --out DIR          output directory (default out)");
         stream.println("      --lateness-ms N    allowed lateness (default 0)");
         stream.println("  chronostream demo [--out DIR] [--seed N]");
+        stream.println("  chronostream prune --log DIR [options]");
+        stream.println("      --retention-age-ms N       delete sealed segments older than N ms");
+        stream.println("      --retention-max-bytes N    delete oldest segments above N bytes");
         stream.println("  chronostream serve --log DIR [options]");
         stream.println("      --bind HOST        bind address (default 127.0.0.1)");
         stream.println("      --tcp-port N       TCP port (default 7000, 0 for ephemeral)");
         stream.println("      --udp-port N       UDP port (default 7001, 0 for ephemeral)");
         stream.println("      --max-frame N      maximum wire frame bytes (default 1048576)");
         stream.println("      --queue N          ingest queue capacity (default 10000)");
+        stream.println("      --retention-age-ms N       delete sealed segments older than N ms");
+        stream.println("      --retention-max-bytes N    delete oldest segments above N bytes");
+        stream.println("      --retention-interval-ms N  retention check interval (default 60000)");
+        stream.println("      --ops-port N       health/metrics port (0 disabled unless set)");
+        stream.println("      --ops-bind HOST    health/metrics bind address (default 127.0.0.1)");
+        stream.println("      --program FILE     run the DSL live and serve the web UI");
+        stream.println("      --http-port N      live UI/SSE port (default 8080, 0 for ephemeral)");
+        stream.println("      --http-bind HOST   live UI/SSE bind address (default 127.0.0.1)");
+        stream.println("      --out DIR          also write live results below DIR");
+        stream.println("      --lateness-ms N    live allowed lateness (default 750)");
+        stream.println("      --simulate         feed synthetic devices into the live engine");
+        stream.println("      --simulate-devices N       synthetic devices (default 3)");
+        stream.println("      --simulate-interval-ms N   synthetic step interval (default 250)");
         stream.println("  chronostream help");
         stream.println("  chronostream version");
     }

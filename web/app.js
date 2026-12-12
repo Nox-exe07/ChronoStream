@@ -124,7 +124,10 @@
         replayEvents: [],
         replaySpeed: 1,
         cmdkIndex: 0,
-        cmdkOpen: false
+        cmdkOpen: false,
+        liveBackend: false,
+        liveSource: null,
+        liveResults: []
     };
 
     const DEFAULT_SOURCE = TEMPLATES[0].source;
@@ -943,6 +946,160 @@
         }).join("");
     }
 
+    function liveClock(timestampMillis) {
+        return (Number(timestampMillis) || 0) / 1000 % 86400;
+    }
+
+    function handleLiveInput(payload) {
+        if (state.paused || !payload) {
+            return;
+        }
+        const measurements = payload.measurements || {};
+        const temperature = Number(measurements.temp ?? measurements.temperature ?? 0);
+        const vibration = Number(measurements.vibration ?? 0);
+        let status = "ok";
+        if (temperature > 86 || vibration > 3.05) {
+            status = "drop";
+        } else if (temperature > 81 || vibration > 2.55) {
+            status = "warn";
+        }
+        let rule = "fleet_rollup";
+        if (temperature > 75) {
+            rule = "high_temp_alerts";
+        }
+        if (vibration > 2.4) {
+            rule = "vibration_spikes";
+        }
+        const item = {
+            seconds: liveClock(payload.timestampMillis),
+            device: payload.deviceId || "unknown",
+            temperature,
+            vibration,
+            rule,
+            status
+        };
+        state.events.unshift(item);
+        state.events = state.events.slice(0, 40);
+        state.liveSeconds = item.seconds;
+
+        let device = state.devices.find(entry => entry.id === item.device);
+        if (!device) {
+            device = { id: item.device, temp: temperature };
+            state.devices = state.devices.concat([device]).slice(-16);
+            const select = $("#deviceFilter");
+            const option = document.createElement("option");
+            option.value = item.device;
+            option.textContent = item.device;
+            select.appendChild(option);
+        }
+        device.temp = temperature;
+        state.kpis.devices = state.devices.length;
+        renderEvents();
+        renderDevices();
+        renderKpis();
+    }
+
+    function handleLiveResult(payload) {
+        if (state.paused || !payload) {
+            return;
+        }
+        state.liveResults.unshift(payload);
+        state.liveResults = state.liveResults.slice(0, 20);
+        renderLiveResults();
+    }
+
+    function renderLiveResults() {
+        const host = $("#liveOutput");
+        if (!host) {
+            return;
+        }
+        if (state.liveResults.length === 0) {
+            host.innerHTML = '<p class="plan-empty">Waiting for the live engine to emit records.</p>';
+            return;
+        }
+        host.innerHTML = state.liveResults.map(record => {
+            const fields = Object.entries(record.values || {}).map(([name, value]) => {
+                let text;
+                if (typeof value === "number") {
+                    text = Number.isInteger(value) ? String(value) : value.toFixed(2);
+                } else if (value === null) {
+                    text = "null";
+                } else {
+                    text = String(value);
+                }
+                return `${name} ${text}`;
+            }).join(" · ");
+            return `
+                <article class="output-item">
+                    <strong>${escapeHtml(record.pipeline)}<span>${formatClock(liveClock(record.windowEnd))}</span></strong>
+                    <p>${escapeHtml(fields)}</p>
+                </article>
+            `;
+        }).join("");
+    }
+
+    async function initLiveBackend() {
+        if (!/^https?:$/.test(location.protocol)) {
+            return;
+        }
+        try {
+            const response = await fetch("api/stats", { cache: "no-store" });
+            if (!response.ok) {
+                return;
+            }
+            const stats = await response.json();
+            if (!stats.live) {
+                return;
+            }
+            state.liveBackend = true;
+            const panel = $("#liveOutputPanel");
+            if (panel) {
+                panel.hidden = false;
+            }
+            const pill = $("#livePill");
+            if (pill) {
+                pill.innerHTML = '<span class="pulse"></span> Engine live';
+            }
+            const badge = $("#liveOutputBadge");
+            if (badge) {
+                badge.textContent = "connected";
+                badge.classList.add("ok-badge");
+            }
+            const source = new EventSource("api/events");
+            state.liveSource = source;
+            source.addEventListener("open", () => {
+                if (badge) {
+                    badge.textContent = "connected";
+                    badge.classList.add("ok-badge");
+                }
+            });
+            source.addEventListener("input", event => {
+                try {
+                    handleLiveInput(JSON.parse(event.data));
+                } catch (error) {
+                    // Ignore malformed frames and keep the stream alive.
+                }
+            });
+            source.addEventListener("result", event => {
+                try {
+                    handleLiveResult(JSON.parse(event.data));
+                } catch (error) {
+                    // Ignore malformed frames and keep the stream alive.
+                }
+            });
+            source.addEventListener("error", () => {
+                if (badge) {
+                    badge.textContent = "reconnecting";
+                    badge.classList.remove("ok-badge");
+                }
+            });
+            renderLiveResults();
+            toast("Connected to the local ChronoStream engine.");
+        } catch (error) {
+            // Static demo mode: the page keeps its simulated stream.
+        }
+    }
+
     function renderDevices() {
         const host = $("#deviceList");
         host.innerHTML = state.devices.map(device => {
@@ -992,7 +1149,7 @@
     }
 
     function tickLive() {
-        if (state.paused) {
+        if (state.paused || state.liveBackend) {
             return;
         }
         state.liveTick += 1;
@@ -1633,6 +1790,7 @@
         initReplay();
         initCommandPalette();
         bindGlobalEvents();
+        initLiveBackend();
         const shortcut = $(".search-trigger kbd");
         if (shortcut) {
             shortcut.textContent = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘K" : "Ctrl K";

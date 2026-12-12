@@ -1018,6 +1018,15 @@ button {
     grid-column: span 4;
 }
 
+.panel-live-output {
+    grid-column: span 12;
+}
+
+.panel-live-output .output-list {
+    max-height: 320px;
+    overflow-y: auto;
+}
+
 .panel-head {
     display: flex;
     align-items: flex-start;

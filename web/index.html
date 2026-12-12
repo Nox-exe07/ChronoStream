@@ -186,7 +186,7 @@
                             </button>
                         </div>
                         <div class="hero-meta">
-                            <span><strong>185</strong> tests green</span>
+                            <span><strong>198</strong> tests green</span>
                             <span class="hero-sep"></span>
                             <span><strong>7</strong> modules</span>
                             <span class="hero-sep"></span>
@@ -324,6 +324,19 @@
                                 <span>sensor-04 is 18s behind event time</span>
                             </div>
                             <button class="mini-btn" data-go="replay">Inspect</button>
+                        </div>
+                    </article>
+
+                    <article class="panel panel-live-output" id="liveOutputPanel" hidden>
+                        <header class="panel-head">
+                            <div>
+                                <p class="panel-eyebrow">Engine</p>
+                                <h2>Live results</h2>
+                            </div>
+                            <span class="badge ok-badge" id="liveOutputBadge">connected</span>
+                        </header>
+                        <div class="output-list" id="liveOutput">
+                            <p class="plan-empty">Waiting for the live engine to emit records.</p>
                         </div>
                     </article>
                 </section>

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -27,7 +28,7 @@ final class Segment implements Closeable {
     static final String DATA_SUFFIX = ".log";
     static final String INDEX_SUFFIX = ".idx";
 
-    private final int segmentIndex;
+    private int segmentIndex;
     private final long baseOffset;
     private final Path dataPath;
     private final Path indexPath;
@@ -355,6 +356,13 @@ final class Segment implements Closeable {
         return segmentIndex;
     }
 
+    void reindex(int index) {
+        if (index < 0) {
+            throw new IllegalArgumentException("segment index must be non-negative");
+        }
+        this.segmentIndex = index;
+    }
+
     long baseOffset() {
         return baseOffset;
     }
@@ -392,6 +400,20 @@ final class Segment implements Closeable {
                 minTimestamp,
                 maxTimestamp,
                 indexEntries.size());
+    }
+
+    Path dataPath() {
+        return dataPath;
+    }
+
+    Path indexPath() {
+        return indexPath;
+    }
+
+    void deleteFiles() throws IOException {
+        closeChannelsQuietly();
+        Files.deleteIfExists(dataPath);
+        Files.deleteIfExists(indexPath);
     }
 
     static String dataFileName(long baseOffset) {

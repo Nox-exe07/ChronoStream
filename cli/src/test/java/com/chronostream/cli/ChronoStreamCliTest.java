@@ -1,5 +1,8 @@
 package com.chronostream.cli;
 
+import com.chronostream.core.event.SensorEvent;
+import com.chronostream.log.LogConfig;
+import com.chronostream.log.SegmentedLog;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -9,6 +12,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -87,6 +91,34 @@ class ChronoStreamCliTest {
         assertEquals(0, replayed.exitCode());
         assertTrue(replayed.out().contains("Replay complete"));
         assertTrue(Files.isRegularFile(output.resolve("hot.ndjson")));
+    }
+
+    @Test
+    void prunesOldSegments() throws IOException {
+        Path log = temp.resolve("prune-log");
+        LogConfig config = new LogConfig(512, 64, 256, false);
+        try (SegmentedLog segmentedLog = SegmentedLog.open(log, config)) {
+            for (int i = 0; i < 40; i++) {
+                segmentedLog.append(new SensorEvent(
+                        "sensor-01", i * 1_000L, Map.of("temp", 20.0)));
+            }
+            assertTrue(segmentedLog.segments().size() > 1);
+        }
+
+        Result result = run("prune", "--log", log.toString(), "--retention-age-ms", "5000");
+
+        assertEquals(0, result.exitCode());
+        assertTrue(result.out().contains("Removed segments="));
+        assertTrue(result.out().contains("Offsets: ["));
+        assertTrue(result.out().contains("Records remaining: "));
+    }
+
+    @Test
+    void pruneRequiresAtLeastOneLimit() {
+        Result result = run("prune", "--log", temp.resolve("empty-log").toString());
+
+        assertEquals(2, result.exitCode());
+        assertTrue(result.err().contains("prune requires"));
     }
 
     @Test

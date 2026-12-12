@@ -196,6 +196,72 @@ public final class SegmentedLog implements Closeable {
     }
 
     /**
+     * Deletes sealed segments that exceed the configured age or size limits.
+     *
+     * <p>Age is relative to the newest event timestamp in the log. The active
+     * segment is always retained, so a single oversized segment can exceed a
+     * size limit. Removed segments disappear from the log and their data and
+     * sparse index files are deleted; the start offset advances.</p>
+     *
+     * @param retention retention policy
+     * @return summary of the pass
+     * @throws IOException when a removed segment cannot be closed or deleted
+     */
+    public synchronized PruneResult prune(LogRetention retention) throws IOException {
+        ensureOpen();
+        Objects.requireNonNull(retention, "retention must not be null");
+        if (!retention.enabled() || segments.size() <= 1) {
+            return new PruneResult(0, 0, 0, startOffset(), endOffset());
+        }
+
+        long newestTimestamp = -1L;
+        long totalBytes = 0L;
+        for (Segment segment : segments) {
+            newestTimestamp = Math.max(newestTimestamp, segment.maxTimestamp());
+            totalBytes += segment.size();
+        }
+
+        long maxAgeMillis = retention.maxAgeMillis();
+        long cutoff = maxAgeMillis > 0L
+                ? (maxAgeMillis > newestTimestamp ? -1L : newestTimestamp - maxAgeMillis)
+                : -1L;
+
+        int removable = 0;
+        long removedRecords = 0L;
+        long removedBytes = 0L;
+        while (segments.size() - removable > 1) {
+            Segment oldest = segments.get(removable);
+            boolean tooOld = maxAgeMillis > 0L
+                    && oldest.maxTimestamp() >= 0L
+                    && oldest.maxTimestamp() < cutoff;
+            boolean tooLarge = retention.maxBytes() > 0L
+                    && totalBytes - removedBytes > retention.maxBytes();
+            if (!tooOld && !tooLarge) {
+                break;
+            }
+            removedRecords += oldest.recordCount();
+            removedBytes += oldest.size();
+            removable++;
+        }
+
+        if (removable == 0) {
+            return new PruneResult(0, 0, 0, startOffset(), endOffset());
+        }
+
+        List<Segment> removed = new ArrayList<>(segments.subList(0, removable));
+        for (Segment segment : removed) {
+            segment.close();
+            segment.deleteFiles();
+        }
+        segments.subList(0, removable).clear();
+        for (int i = 0; i < segments.size(); i++) {
+            segments.get(i).reindex(i);
+        }
+        return new PruneResult(
+                removable, removedRecords, removedBytes, startOffset(), endOffset());
+    }
+
+    /**
      * Reads every record in append order.
      *
      * @return immutable list of records
